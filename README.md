@@ -1,2 +1,1 @@
-# Al-based-tool-for-preliminary-diagnosis-of-Dermatological-manifestations
-AI-based tool for preliminary diagnosis of skin conditions using deep learning. Users upload images of skin manifestations, and the tool provides quick, accurate assessments to detect issues like acne, eczema, or melanoma. It improves access to dermatology, supports early detection, and helps prioritize cases for specialist care.
+# AI-Based Tool for Preliminary Diagnosis of Dermatological Manifestations
