@@ -61,6 +61,10 @@ IMG_CHANNELS: int = 3
 IMG_SIZE: Tuple[int, int] = (IMG_HEIGHT, IMG_WIDTH)
 IMG_SHAPE: Tuple[int, int, int] = (IMG_HEIGHT, IMG_WIDTH, IMG_CHANNELS)
 
+# Canonical Keras Functional API multimodal input keys
+IMAGE_INPUT_KEY: str = "image_input"
+TABULAR_INPUT_KEY: str = "tabular_input"
+
 BATCH_SIZE: int = 16
 RANDOM_SEED: int = 42
 
