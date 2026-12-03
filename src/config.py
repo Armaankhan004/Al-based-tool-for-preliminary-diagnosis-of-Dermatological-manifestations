@@ -139,6 +139,11 @@ TRAIN_LABELS_NPY_FILENAME: str = "y_train.npy"
 VAL_LABELS_NPY_FILENAME: str = "y_val.npy"
 TEST_LABELS_NPY_FILENAME: str = "y_test.npy"
 
+BEST_MODEL_FILENAME: str = "best_multimodal_efficientnetb4.keras"
+TRAINING_HISTORY_FILENAME: str = "training_history.json"
+EVALUATION_REPORT_FILENAME: str = "evaluation_report.json"
+PLOTS_SUBDIR_NAME: str = "plots"
+
 
 @dataclass(frozen=True)
 class PipelineConfig:
