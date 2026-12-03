@@ -1,0 +1,67 @@
+# Raw & processed datasets (never commit medical image datasets)
+data/
+
+# Model weights & training artifacts
+*.h5
+*.hdf5
+*.keras
+*.pb
+*.tflite
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.joblib
+*.pkl
+models/*
+!models/.gitkeep
+
+# Python byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.conda/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+notebooks/.ipynb_checkpoints/
+
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Testing, linting & type checking caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Logs & experiment tracking
+logs/
+*.log
+mlruns/
+wandb/
+tensorboard/
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

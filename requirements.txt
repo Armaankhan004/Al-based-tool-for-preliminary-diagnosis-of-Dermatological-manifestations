@@ -1,0 +1,20 @@
+# Core deep learning & numerical computing
+# Recommended Python version: 3.10 - 3.12 (for TensorFlow compatibility)
+tensorflow>=2.17.0,<2.20.0
+numpy>=1.26.4,<2.1.0
+pandas>=2.2.2,<2.3.0
+
+# Machine learning preprocessing, splitting & serialization
+scikit-learn>=1.5.2,<1.7.0
+joblib>=1.4.2,<1.5.0
+
+# Computer vision & image augmentation
+opencv-python-headless>=4.10.0.84,<4.12.0
+albumentations>=1.4.18,<2.1.0
+
+# Visualization & exploratory data analysis
+matplotlib>=3.9.2,<3.11.0
+seaborn>=0.13.2,<0.14.0
+
+# Interactive clinical prototype / web app
+streamlit>=1.39.0,<1.45.0
