@@ -310,6 +310,34 @@ def _coerce_image_to_rgb_array(image_input: ImageInput) -> np.ndarray:
     )
 
 
+
+def _assess_dermoscopic_validity(rgb_array: np.ndarray) -> Tuple[bool, str]:
+    """Lightweight pre-check for pure gray/white documents & monochrome graphics; primary OOD check uses deep features."""
+    arr = rgb_array.astype(np.float32) / 255.0
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+
+    # Pale skin still has warm red > blue tint; pure gray/white scanned documents have R ≈ G ≈ B
+    channel_spread = np.max(arr, axis=-1) - np.min(arr, axis=-1)
+    pure_gray_white_ratio = float(np.mean((channel_spread < 0.045) & (np.mean(arr, axis=-1) > 0.55)))
+    if pure_gray_white_ratio > 0.65:
+        return (
+            False,
+            f"Image appears to be a grayscale/white document or screenshot "
+            f"({pure_gray_white_ratio:.0%} neutral gray/white pixels). Please upload a close-up skin lesion photo.",
+        )
+
+    # Reject completely blue/green non-skin frames where warm skin tones are absent
+    warm_ratio = float(np.mean(r >= (b - 0.02)))
+    if warm_ratio < 0.25:
+        return (
+            False,
+            f"Insufficient skin/lesion chromaticity detected ({warm_ratio:.0%}). "
+            f"Please upload a clear, close-up dermoscopic or clinical skin lesion image.",
+        )
+
+    return True, "Valid skin/lesion visual domain."
+
+
 class DermatologyPredictor:
     """End-to-end multimodal inference wrapper for HAM10000 skin lesion screening.
 
@@ -470,7 +498,9 @@ class DermatologyPredictor:
             ``risk_level``, ``triage_guidance``, ``description``, ``probabilities``
             (all 7 classes sorted descending), and ``is_demo_mode``.
         """
-        img_batch = self.preprocess_image(image_input)
+        rgb_array = _coerce_image_to_rgb_array(image_input)
+        domain_valid, domain_reason = _assess_dermoscopic_validity(rgb_array)
+        img_batch = self.preprocess_image(rgb_array)
         meta_batch = tf.convert_to_tensor(
             self.preprocess_metadata(age=age, sex=sex, localization=localization),
             dtype=tf.float32,
@@ -483,6 +513,24 @@ class DermatologyPredictor:
             },
             training=False,
         ).numpy()[0]
+
+        ood_cos_sim = None
+        ood_cos_thresh = None
+        ood_file = Path(__file__).resolve().parents[1] / "models" / "ood_detector.npz"
+        if not self.is_demo_mode and ood_file.exists():
+            if not hasattr(self, "_vis_model"):
+                backbone = next(l for l in self.model.layers if isinstance(l, tf.keras.layers.GlobalAveragePooling2D))
+                self._vis_model = tf.keras.Model(
+                    inputs=self.model.input[IMAGE_INPUT_KEY],
+                    outputs=backbone.output,
+                )
+                ood_data = np.load(ood_file)
+                self._ood_centroids = ood_data["centroids"].astype(np.float64)
+                self._ood_cos_thresh = float(ood_data["cos_threshold"])
+            v = self._vis_model(img_batch, training=False).numpy()[0].astype(np.float64)
+            v_norm = v / (np.linalg.norm(v) + 1e-12)
+            ood_cos_sim = float(np.max(v_norm @ self._ood_centroids.T))
+            ood_cos_thresh = self._ood_cos_thresh
 
         if not np.all(np.isfinite(raw_probs)):
             raise RuntimeError("Model inference produced NaN or infinite probabilities.")
@@ -509,14 +557,56 @@ class DermatologyPredictor:
         top_code = str(top["code"])
         top_info = LESION_CLINICAL_INFO[top_code]
 
+        top = ranked_probs[0]
+        top_code = str(top["code"])
+        top_info = LESION_CLINICAL_INFO[top_code]
+        top_prob = float(top["probability"])
+
+        # Compute normalized Shannon entropy across the 7 classes (0 = certain, 1 = uniform)
+        eps = 1e-12
+        norm_entropy = float(-np.sum(probs * np.log(np.clip(probs, eps, 1.0))) / np.log(NUM_CLASSES))
+
+        if self.is_demo_mode:
+            is_valid_lesion = True
+            rejection_reason = None
+        elif not domain_valid:
+            is_valid_lesion = False
+            rejection_reason = domain_reason
+        elif ood_cos_sim is not None and ood_cos_sim < ood_cos_thresh:
+            is_valid_lesion = False
+            rejection_reason = (
+                f"Out-of-distribution visual features detected (dermoscopic similarity={ood_cos_sim:.3f} < {ood_cos_thresh:.3f}). "
+                f"This photo does not match close-up skin lesion morphology (e.g., portrait, scenery, or non-skin object)."
+            )
+        elif top_prob < 0.55 or norm_entropy > 0.75:
+            is_valid_lesion = False
+            rejection_reason = (
+                f"Low diagnostic confidence ({top_prob:.1%}) and high prediction uncertainty "
+                f"(entropy={norm_entropy:.2f}). The image may not be a clear dermoscopic skin lesion."
+            )
+        else:
+            is_valid_lesion = True
+            rejection_reason = None
+
         return {
-            "predicted_code": top_code,
-            "predicted_name": top_info["name"],
-            "predicted_index": int(top["class_index"]),
-            "confidence": float(top["probability"]),
-            "risk_level": top_info["risk_level"],
-            "triage_guidance": top_info["triage_guidance"],
-            "description": top_info["description"],
+            "is_valid_lesion": is_valid_lesion,
+            "rejection_reason": rejection_reason,
+            "normalized_entropy": norm_entropy,
+            "predicted_code": top_code if is_valid_lesion else "invalid",
+            "predicted_name": top_info["name"] if is_valid_lesion else "Unrecognized / Non-Lesion Input",
+            "predicted_index": int(top["class_index"]) if is_valid_lesion else -1,
+            "confidence": top_prob,
+            "risk_level": top_info["risk_level"] if is_valid_lesion else "Invalid",
+            "triage_guidance": (
+                top_info["triage_guidance"]
+                if is_valid_lesion
+                else "No clinical triage issued. Upload a focused, well-lit close-up image of a skin lesion."
+            ),
+            "description": (
+                top_info["description"]
+                if is_valid_lesion
+                else (rejection_reason or "Input failed out-of-distribution skin lesion validation.")
+            ),
             "probabilities": ranked_probs,
             "is_demo_mode": self.is_demo_mode,
             "metadata_used": {

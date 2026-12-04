@@ -31,7 +31,6 @@ from src.predict import (  # noqa: E402
     LOCALIZATION_OPTIONS,
     SEX_OPTIONS,
     DermatologyPredictor,
-    generate_synthetic_lesion_image,
 )
 
 RISK_STYLES: Dict[str, Tuple[str, str, str]] = {
@@ -171,8 +170,11 @@ def _render_probability_chart(probabilities: List[Dict[str, Any]]) -> plt.Figure
 
 
 def _render_sidebar() -> Tuple[Optional[Image.Image], str, Optional[float], str, str]:
-    """Render sidebar controls for image upload, synthetic demo loader, and patient metadata."""
+    """Render sidebar controls for image upload, camera capture, and patient metadata."""
     st.sidebar.header("Patient & Lesion Inputs")
+
+    st.session_state.setdefault("camera_active", False)
+    st.session_state.setdefault("camera_widget_nonce", 0)
 
     uploaded_file = st.sidebar.file_uploader(
         "Dermoscopic Lesion Image",
@@ -180,22 +182,39 @@ def _render_sidebar() -> Tuple[Optional[Image.Image], str, Optional[float], str,
         help="Upload a dermoscopic skin lesion image (resized internally to 380x380).",
     )
 
-    col_sample, col_clear = st.sidebar.columns(2)
-    if col_sample.button("Load Sample Synthetic Lesion", use_container_width=True):
-        st.session_state["sample_lesion_img"] = generate_synthetic_lesion_image()
-        st.session_state["sample_lesion_label"] = "Synthetic Dermoscopic Sample (380x380)"
-    if col_clear.button("Clear Sample", use_container_width=True):
-        st.session_state.pop("sample_lesion_img", None)
-        st.session_state.pop("sample_lesion_label", None)
+    camera_file = None
+    if not st.session_state["camera_active"]:
+        if st.sidebar.button("Capture Photo from Camera", use_container_width=True):
+            st.session_state["camera_active"] = True
+            st.rerun()
+    else:
+        camera_file = st.sidebar.camera_input(
+            "Capture Lesion Photo",
+            key=f"lesion_camera_input_{st.session_state['camera_widget_nonce']}",
+            help="Center the skin lesion in clear, even lighting before capturing.",
+        )
+        col_clear, col_close = st.sidebar.columns(2)
+        if col_clear.button("Clear / Retake", use_container_width=True):
+            st.session_state["camera_widget_nonce"] += 1
+            st.rerun()
+        if col_close.button("Close Camera", use_container_width=True):
+            st.session_state["camera_active"] = False
+            st.session_state["camera_widget_nonce"] += 1
+            st.rerun()
 
+    # Precedence: active camera capture takes priority while camera mode is open
     active_image: Optional[Image.Image] = None
     image_source = ""
-    if uploaded_file is not None:
+    if st.session_state["camera_active"] and camera_file is not None:
+        active_image = Image.open(camera_file).convert("RGB")
+        image_source = "Camera Capture"
+        if uploaded_file is not None:
+            st.sidebar.caption(
+                "Using active camera capture. Close or clear the camera to analyze the uploaded file."
+            )
+    elif uploaded_file is not None:
         active_image = Image.open(uploaded_file).convert("RGB")
         image_source = f"Uploaded: {uploaded_file.name}"
-    elif "sample_lesion_img" in st.session_state:
-        active_image = st.session_state["sample_lesion_img"]
-        image_source = st.session_state.get("sample_lesion_label", "Synthetic Sample")
 
     st.sidebar.divider()
     st.sidebar.subheader("Clinical Metadata")
@@ -293,7 +312,7 @@ def main() -> None:
     if active_image is None:
         st.info(
             "Upload a dermoscopic skin lesion image from the left sidebar—or click "
-            "**Load Sample Synthetic Lesion**—to run a preliminary multimodal assessment."
+            "**Capture Photo from Camera**—to run a preliminary multimodal assessment."
         )
         return
 
@@ -325,6 +344,17 @@ def main() -> None:
 
     with right_col:
         st.subheader("Preliminary Assessment")
+
+        if not result.get("is_valid_lesion", True):
+            st.error(
+                "**Input Rejected — Not Recognized as a Valid Skin Lesion Image**\n\n"
+                f"{result.get('rejection_reason', 'Please upload a clear dermoscopic skin lesion image.')}"
+            )
+            st.info(
+                "**Why was this blocked?** DermaAI includes an Out-of-Distribution (OOD) safety gate "
+                "to prevent closed-set classification on documents, screenshots, or non-skin photographs."
+            )
+            return
         confidence_pct = result["confidence"] * 100.0
         risk_level = result["risk_level"]
         bg_color, text_color, border_color = RISK_STYLES.get(
